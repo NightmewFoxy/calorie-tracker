@@ -735,7 +735,7 @@ function openFoodForm(food, mode) {
       <div style="height:16px"></div>
       <button class="btn" data-act="food-save" data-id="${esc(f.id || '')}" data-mode="${mode || ''}" data-scan="${esc(f.scan || '')}">${custom ? 'Next: weight' : 'Save'}</button>
       ${food && food.id ? `<button class="btn danger" data-act="food-del" data-id="${esc(food.id)}">Delete food</button>` : ''}`,
-    after: (sh) => { if (!f.name) setTimeout(() => sh.querySelector('[data-k="name"]').focus(), 350); }
+    after: (sh) => { if (!f.name) setTimeout(() => { const n = sh.querySelector('[data-k="name"]'); if (n) n.focus(); }, 350); }
   }));
 }
 
