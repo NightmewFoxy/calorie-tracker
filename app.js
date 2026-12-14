@@ -30,6 +30,7 @@ const ICON = {
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
   search: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>',
+  barcode: '<svg viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16M8 8v8M11 8v8M14 8v8M17 8v8"/></svg>',
   gear: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>'
 };
 
@@ -297,6 +298,7 @@ function viewToday(top) {
         <h2>${esc(slot)}</h2>
         <span class="meta num">${list.length ? `${fmt(t.kcal)} kcal · ${fmt(t.protein)} g P` : ''}</span>
         ${list.length ? `<button class="slot-more" data-act="slot-menu" data-slot="${esc(slot)}" aria-label="More">${ICON.more}</button>` : ''}
+        <button class="slot-add" data-act="scan" data-slot="${esc(slot)}" aria-label="Scan barcode for ${esc(slot)}">${ICON.barcode}</button>
         <button class="slot-add" data-act="add" data-slot="${esc(slot)}" aria-label="Add to ${esc(slot)}">${ICON.plus}</button>
       </div>
       ${list.map(itemRow).join('') || '<div class="empty-slot">Nothing yet</div>'}
@@ -449,6 +451,7 @@ function openSheet(fn, opts) {
 function drawSheet() {
   const top = sheetStack[sheetStack.length - 1];
   const sh = $('#sheet');
+  stopCamera(); // the scan sheet restarts it in its after()
   if (!top) { closeSheets(); return; }
   const r = top.fn();
   sh.className = 'sheet on' + (top.opts.tall ? ' tall' : '');
@@ -474,6 +477,7 @@ function redrawSheet(keepScroll) {
 function popSheet() { sheetStack.pop(); if (sheetStack.length) drawSheet(); else closeSheets(); }
 function closeSheets() {
   sheetStack.length = 0;
+  stopCamera();
   $('#sheet').className = 'sheet';
   $('#scrim').classList.remove('on');
   $('#toast').classList.remove('high');
@@ -729,7 +733,7 @@ function openFoodForm(food, mode) {
       <div data-lookup>${lookupHtml(f.name)}</div>
       ${custom ? `<div style="height:12px"></div><div class="card form"><div class="field"><label>Save to my foods</label><span class="toggle"><input type="checkbox" data-k="keep" checked><span></span></span></div></div>` : ''}
       <div style="height:16px"></div>
-      <button class="btn" data-act="food-save" data-id="${esc(f.id || '')}" data-mode="${mode || ''}">${custom ? 'Next: weight' : 'Save'}</button>
+      <button class="btn" data-act="food-save" data-id="${esc(f.id || '')}" data-mode="${mode || ''}" data-scan="${esc(f.scan || '')}">${custom ? 'Next: weight' : 'Save'}</button>
       ${food && food.id ? `<button class="btn danger" data-act="food-del" data-id="${esc(food.id)}">Delete food</button>` : ''}`,
     after: (sh) => { if (!f.name) setTimeout(() => sh.querySelector('[data-k="name"]').focus(), 350); }
   }));
@@ -905,6 +909,116 @@ function openSettings() {
   }));
 }
 
+// ----- barcode scan: camera → Open Food Facts (per 100 g) → amount -----
+// a scanned food is saved to your foods; S.barcodes (this phone only) maps the code to it, so a re-scan skips the lookup
+
+const scan = { gen: 0, stream: null, timer: 0 };
+const SCAN_FORMATS = ['ean_13', 'ean_8', 'upc_a', 'upc_e'];
+let detectorP = null;
+function getDetector() {
+  if (!detectorP) detectorP = (async () => {
+    if ('BarcodeDetector' in window) {
+      try {
+        const ok = await window.BarcodeDetector.getSupportedFormats();
+        const f = SCAN_FORMATS.filter((x) => ok.includes(x));
+        if (f.length) return new window.BarcodeDetector({ formats: f });
+      } catch (e) { /* fall back to the bundled reader */ }
+    }
+    await new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'vendor/barcode.js'; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
+    const wasm = new URL('vendor/zxing_reader.wasm', location.href).href;
+    BarcodeDetectionAPI.setZXingModuleOverrides({ locateFile: (p, pre) => (p.endsWith('.wasm') ? wasm : pre + p) });
+    return new BarcodeDetectionAPI.BarcodeDetector({ formats: SCAN_FORMATS });
+  })().catch((e) => { detectorP = null; throw e; });
+  return detectorP;
+}
+
+const scanMsg = (t) => { const m = $('#sheet [data-scan-msg]'); if (m) m.textContent = t; };
+const scanOnTop = () => sheetOpen() && sheetStack[sheetStack.length - 1].fn === sheetScan;
+
+function stopCamera() {
+  scan.gen++;
+  clearTimeout(scan.timer);
+  if (scan.stream) scan.stream.getTracks().forEach((t) => t.stop());
+  scan.stream = null;
+}
+
+async function startCamera(video) {
+  stopCamera();
+  const my = scan.gen;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    if (my !== scan.gen) { stream.getTracks().forEach((t) => t.stop()); return; }
+    scan.stream = stream;
+    video.srcObject = stream;
+    await video.play().catch(() => {});
+  } catch (e) {
+    if (my === scan.gen) scanMsg(e && e.name === 'NotAllowedError' ? 'Camera blocked · type the number' : 'No camera · type the number');
+    return;
+  }
+  let det;
+  try { det = await getDetector(); } catch (e) { if (my === scan.gen) scanMsg('Scanner failed · type the number'); return; }
+  const tick = async () => {
+    if (my !== scan.gen) return;
+    if (video.readyState >= 2) {
+      try {
+        const hit = (await det.detect(video)).find((x) => /^\d{8,14}$/.test(x.rawValue));
+        if (hit && my === scan.gen) { stopCamera(); if (navigator.vibrate) navigator.vibrate(60); lookupCode(hit.rawValue); return; }
+      } catch (e) { /* frame not ready */ }
+    }
+    scan.timer = setTimeout(tick, 120);
+  };
+  tick();
+}
+
+function sheetScan() {
+  return {
+    title: 'Scan · ' + addState.slot,
+    body: `<div class="scan-box"><video playsinline muted autoplay></video><i></i><div class="scan-msg" data-scan-msg></div></div>
+      <div class="card form"><div class="field"><input class="wide" data-k="code" type="text" inputmode="numeric" placeholder="Or type the barcode number" autocomplete="off"><button class="pill" data-act="scan-code">Find</button></div></div>`,
+    after: (sh) => startCamera(sh.querySelector('video'))
+  };
+}
+
+function openScan(slot) {
+  addState.slot = slot;
+  addState.justAdded = {};
+  openSheet(sheetScan, { tall: true });
+}
+
+function setBarcode(code, foodId) {
+  S.barcodes = S.barcodes || {};
+  S.barcodes[code] = foodId;
+  save();
+}
+
+async function lookupCode(raw) {
+  const code = String(raw).replace(/\D/g, '');
+  if (code.length < 8) { scanMsg('Check the number'); return; }
+  const known = S.barcodes && foodById(S.barcodes[code]);
+  if (known) { openFoodAmount(known); return; }
+  stopCamera();
+  scanMsg('Looking up ' + code + '…');
+  let p = null, failed = false;
+  try {
+    const res = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_en,brands,nutriments,serving_quantity`);
+    const j = await res.json();
+    p = j && j.product ? j.product : null;
+  } catch (e) { failed = true; }
+  if (!scanOnTop()) return; // closed while looking up
+  const n = (p && p.nutriments) || {};
+  const kcal = num(n['energy-kcal_100g']) || num(n.energy_100g) / 4.184;
+  const title = p ? (p.product_name_en || p.product_name || '').trim() : '';
+  const brand = p && p.brands ? p.brands.split(',')[0].trim() : '';
+  // short brands only ("Milo", not "COCA-COLA SERVICES SA/NV")
+  const name = brand && brand.length <= 16 && !title.toLowerCase().includes(brand.toLowerCase()) ? `${brand} ${title}`.trim() : title || brand;
+  if (p && kcal) {
+    openFoodAmount({ id: '', scan: code, name: name || code, kcal: r1(kcal), protein: r1(num(n.proteins_100g)), carbs: r1(num(n.carbohydrates_100g)), fat: r1(num(n.fat_100g)), grams: 100, serving: num(p.serving_quantity) || 100 });
+  } else {
+    toast(failed ? 'Offline · type the label' : p ? 'No nutrition listed · type the label' : 'Not found · type the label');
+    openFoodForm({ name, scan: code }, 'custom');
+  }
+}
+
 // ---------- toast ----------
 
 let toastTimer = null;
@@ -933,6 +1047,8 @@ document.addEventListener('click', (e) => {
     case 'undo': { const t = $('#toast'); if (t._undo) t._undo(); t.classList.remove('on'); t._undo = null; if (sheetOpen()) redrawSheet(); break; }
 
     case 'add': openAdd(slot); break;
+    case 'scan': openScan(slot); break;
+    case 'scan-code': lookupCode($('#sheet [data-k="code"]').value); break;
     case 'add-slot': addState.slot = slot; addState.justAdded = {}; redrawSheet(); break;
     case 'add-mode': addState.mode = el.dataset.mode; addState.q = ''; redrawSheet(false); break;
     case 'add-food': {
@@ -987,9 +1103,11 @@ document.addEventListener('click', (e) => {
     case 'amount-add': {
       if (amt.qty <= 0) break;
       let food = amt.food;
-      if (food.db) {
-        // a database food becomes one of your foods the first time you log it
+      if (food.db || food.scan) {
+        // a database or scanned food becomes one of your foods the first time you log it
+        const code = food.scan;
         food = st().foods.find((x) => x.name.toLowerCase() === food.name.toLowerCase()) || saveDbFood(food);
+        if (code) setBarcode(code, food.id);
       }
       const rows = addFoodNow(food, amt.qty, addState.slot);
       if (food.id) addState.justAdded[food.id] = 1;
@@ -1089,6 +1207,7 @@ document.addEventListener('click', (e) => {
       const food = { id: id || uid('f'), name, kcal: v.kcal, protein: v.protein, carbs: v.carbs, fat: v.fat, grams: v.grams, uses: 0 };
       if (mode === 'custom') {
         if (v.keep) commit({ type: 'food.put', data: food });
+        if (v.keep && el.dataset.scan) setBarcode(el.dataset.scan, food.id);
         popSheet();
         // next step: how much you ate
         openFoodAmount(v.keep ? food : Object.assign({}, food, { id: '' }), parseGrams(v.name) || food.grams);
@@ -1192,6 +1311,15 @@ document.addEventListener('input', (e) => {
   }
   // food form: database suggestions follow the name
   if (t.closest('#sheet') && t.dataset.k === 'name' && $('#sheet [data-lookup]')) $('#sheet [data-lookup]').innerHTML = lookupHtml(t.value);
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target.dataset && e.target.dataset.k === 'code') { e.preventDefault(); lookupCode(e.target.value); }
+});
+
+// the camera stops when the app goes to the background and comes back with it
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) stopCamera(); else if (scanOnTop()) drawSheet();
 });
 
 document.addEventListener('change', (e) => {
