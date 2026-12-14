@@ -478,6 +478,7 @@ function popSheet() { sheetStack.pop(); if (sheetStack.length) drawSheet(); else
 function closeSheets() {
   sheetStack.length = 0;
   stopCamera();
+  if (reloadPending) { location.reload(); return; }
   $('#sheet').className = 'sheet';
   $('#scrim').classList.remove('on');
   $('#toast').classList.remove('high');
@@ -1334,4 +1335,7 @@ document.addEventListener('change', (e) => {
 
 render();
 pull();
+// backup for the service worker's reload: a new version taking over reloads the page (after any open sheet is closed)
+let reloadPending = false;
+if ('serviceWorker' in navigator && navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (sheetOpen()) reloadPending = true; else location.reload(); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); })).catch(() => {});

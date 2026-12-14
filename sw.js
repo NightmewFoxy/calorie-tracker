@@ -1,6 +1,6 @@
 // Offline shell: always try the network first so app updates show up on the next open;
 // fall back to the cached copy when offline or the network is slow.
-const CACHE = 'calories-v7';
+const CACHE = 'calories-v8';
 const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'fooddb.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'vendor/barcode.js', 'vendor/zxing_reader.wasm'];
 
 self.addEventListener('install', (e) => {
@@ -8,7 +8,11 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  // a new version reloads open copies of the app, so an app left running in the background still updates
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    .then(() => self.clients.claim())
+    .then(() => self.clients.matchAll({ type: 'window' }))
+    .then((cs) => Promise.all(cs.map((c) => c.navigate(c.url).catch(() => {})))));
 });
 
 self.addEventListener('fetch', (e) => {
