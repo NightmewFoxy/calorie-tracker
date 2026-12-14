@@ -1,6 +1,6 @@
 // Offline shell: always try the network first so app updates show up on the next open;
 // fall back to the cached copy when offline or the network is slow.
-const CACHE = 'calories-v11';
+const CACHE = 'calories-v12';
 const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'fooddb.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'vendor/barcode.js', 'vendor/zxing_reader.wasm'];
 
 self.addEventListener('install', (e) => {

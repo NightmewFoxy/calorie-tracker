@@ -291,3 +291,25 @@ main { padding: 4px 16px 0; max-width: 640px; margin: 0 auto; }
 .scan-msg { position: absolute; left: 0; right: 0; bottom: 12px; text-align: center; color: #fff; font-size: 14px; font-weight: 600; text-shadow: 0 1px 3px rgba(0,0,0,.7); }
 .scan-msg:empty { display: none; }
 .slot-head .slot-add + .slot-add { margin-left: -4px; }
+
+/* body weight */
+.weight-row { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 14px 16px; margin-top: 12px; text-align: left; font-size: 17px; }
+.weight-row b { font-weight: 700; font-size: 18px; }
+.weight-row .num { font-size: 18px; font-weight: 650; }
+.weight-row small { font-size: 13px; font-weight: 500; color: var(--muted); }
+.weight-row i { font-style: normal; color: var(--faint); margin: 0 6px; }
+.weight-row em { font-style: normal; color: var(--accent); font-weight: 600; font-size: 16px; }
+.wcard { display: block; width: 100%; padding: 14px 16px 12px; text-align: left; margin-bottom: 10px; }
+.wtop { display: flex; justify-content: space-between; align-items: flex-end; }
+.wcard .k { font-size: 13px; color: var(--muted); }
+.wcard .v { font-size: 30px; font-weight: 750; letter-spacing: -0.02em; }
+.wcard .v small { font-size: 15px; font-weight: 500; color: var(--muted); }
+.wside { text-align: right; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.wside b { font-weight: 700; }
+.spark { width: 100%; height: 54px; margin-top: 10px; display: block; overflow: visible; }
+.spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.spark circle { fill: var(--accent); }
+.spark-axis { display: flex; justify-content: space-between; font-size: 11px; color: var(--faint); margin-top: 2px; }
+.wrow { display: grid; grid-template-columns: 1fr 64px 64px; text-align: right; }
+.wrow .name { text-align: left; }
+.whead { font-size: 13px; color: var(--muted); font-weight: 600; }

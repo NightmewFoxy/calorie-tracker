@@ -91,6 +91,34 @@ function usage() {
   return u;
 }
 
+// ---------- body weight ----------
+// stored as settings keys "w:<date>:af" / "w:<date>:home" (kg), so they sync through the Settings tab with no backend change.
+// Old history is on the Anytime Fitness scale, so the trend is shown in AF terms: a home reading + the average gap
+// (AF − home) from days weighed on both. Home is preferred when both exist (same time every morning = less noise).
+const SCALES = [['af', 'AF'], ['home', 'Home']];
+const todayCal = () => iso(new Date());
+const dayShort = (d) => parseIso(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+function weights() {
+  const out = {};
+  const s = set();
+  Object.keys(s).forEach((k) => {
+    const m = k.match(/^w:(\d{4}-\d\d-\d\d):(af|home)$/);
+    if (m && num(s[k]) > 0) (out[m[1]] = out[m[1]] || {})[m[2]] = num(s[k]);
+  });
+  return out;
+}
+function scaleGap(w) {
+  const both = Object.keys(w).sort().filter((d) => w[d].af && w[d].home).slice(-10);
+  return both.length ? { gap: both.reduce((a, d) => a + w[d].af - w[d].home, 0) / both.length, n: both.length } : null;
+}
+function weightSeries() {
+  const w = weights();
+  const g = scaleGap(w);
+  return Object.keys(w).sort().map((d) => ({ date: d, v: w[d].home && g ? w[d].home + g.gap : w[d].af || w[d].home }));
+}
+const avgOf = (xs) => (xs.length ? xs.reduce((a, x) => a + x.v, 0) / xs.length : 0);
+const inLast = (series, from, to) => series.filter((x) => x.date > addDays(todayCal(), -from) && x.date <= addDays(todayCal(), -to));
+
 function mealTotals(meal) {
   return meal.items.reduce((t, i) => {
     const f = foodById(i.foodId);
@@ -290,6 +318,7 @@ function viewToday(top) {
     html += `<div class="banner"><div>It's <b>${esc(dayName(logicalToday()))}</b> now. You're still logging <b>${esc(dayName(day))}</b>. Tap <b>End day</b> when you're done with it.</div></div>`;
   }
   html += summaryCard(totals(items));
+  html += weightRow();
   slots().forEach((slot) => {
     const list = items.filter((l) => l.slot === slot);
     const t = totals(list);
@@ -308,6 +337,12 @@ function viewToday(top) {
   const other = items.filter((l) => !slots().includes(l.slot));
   if (other.length) html += `<section class="card slot"><div class="slot-head"><h2>Other</h2></div>${other.map(itemRow).join('')}</section>`;
   return html;
+}
+
+function weightRow() {
+  const x = weights()[todayCal()] || {};
+  const v = SCALES.filter(([k]) => x[k]).map(([k, l]) => `${r1(x[k])}<small> ${l}</small>`).join('<i>·</i>');
+  return `<button class="card weight-row" data-act="weigh" data-date="${todayCal()}"><b>Weight</b><span class="num">${v || '<em>Log</em>'}</span></button>`;
 }
 
 function itemRow(l) {
@@ -412,10 +447,11 @@ function viewHistory(top) {
   top.eyebrow = '';
   top.actions = `<button class="icon-btn" data-act="settings" aria-label="Settings">${ICON.gear}</button>`;
   const dates = pastDates();
-  if (!dates.length) return '<div class="hint">Days you finish show up here.</div>';
+  const wCard = weightCard();
+  if (!dates.length) return wCard + (wCard ? '' : '<div class="hint">Days you finish show up here.</div>');
   const last7 = dates.slice(0, 7).map(dayTotalsFor);
   const avg = (k) => last7.reduce((a, t) => a + t[k], 0) / last7.length;
-  let html = `<div class="stats">
+  let html = wCard + `<div class="stats">
     <div class="card stat"><div class="k">Avg calories, last ${last7.length} days</div><div class="v num" style="color:${kcalColor(avg('kcal'))}">${fmt(avg('kcal'))}</div></div>
     <div class="card stat"><div class="k">Avg protein</div><div class="v num">${fmt(avg('protein'))}<small> g</small></div></div>
   </div>`;
@@ -437,6 +473,29 @@ function viewHistory(top) {
   });
   if (open) html += '</div>';
   return html;
+}
+
+function weightCard() {
+  const series = weightSeries();
+  if (!series.length) return '';
+  const wk = inLast(series, 7, 0), prev = inLast(series, 14, 7);
+  const now = wk.length ? avgOf(wk) : series[series.length - 1].v;
+  const delta = wk.length && prev.length ? now - avgOf(prev) : null;
+  const g = scaleGap(weights());
+  const pts = series.filter((x) => x.date > addDays(todayCal(), -60));
+  let spark = '';
+  if (pts.length >= 2) {
+    const t0 = parseIso(pts[0].date).getTime(), t1 = parseIso(pts[pts.length - 1].date).getTime() || t0 + 1;
+    const lo = Math.min(...pts.map((p) => p.v)), hi = Math.max(...pts.map((p) => p.v)), span = hi - lo || 1;
+    const xy = pts.map((p) => [((parseIso(p.date).getTime() - t0) / (t1 - t0 || 1)) * 296 + 2, 50 - ((p.v - lo) / span) * 44]);
+    spark = `<svg class="spark" viewBox="0 0 300 54" preserveAspectRatio="none"><polyline points="${xy.map((q) => q.map((n) => n.toFixed(1)).join(',')).join(' ')}"/>${xy.map((q) => `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="2"/>`).join('')}</svg>
+      <div class="spark-axis num"><span>${esc(dayShort(pts[0].date))}</span><span>${esc(dayShort(pts[pts.length - 1].date))}</span></div>`;
+  }
+  return `<button class="card wcard" data-act="weigh-list">
+    <div class="wtop"><div><div class="k">Weight · 7d avg</div><div class="v num">${r1(now)}<small> kg</small></div></div>
+      <div class="wside num">${delta == null ? '' : `<div><b style="color:${delta <= 0 ? 'var(--good)' : 'var(--warn)'}">${delta > 0 ? '+' : '−'}${r1(Math.abs(delta))}</b> /wk</div>`}${g ? `<div>Home ${g.gap >= 0 ? '−' : '+'}${r1(Math.abs(g.gap))}</div>` : ''}</div></div>
+    ${spark}
+  </button>`;
 }
 
 // ---------- bottom sheets ----------
@@ -815,6 +874,42 @@ function sheetPick() {
   };
 }
 
+// ----- body weight -----
+
+const wState = { scale: 'home' };
+function openWeigh(date) {
+  wState.date = date;
+  const x = weights()[date] || {};
+  if (!x[wState.scale] && x.af && !x.home) wState.scale = 'af';
+  let first = true;
+  openSheet(() => {
+    const cur = (weights()[date] || {})[wState.scale];
+    return {
+      title: 'Weight · ' + (date === todayCal() ? 'today' : dayName(date)),
+      body: `<div class="seg">${SCALES.map(([k]) => `<button class="${wState.scale === k ? 'on' : ''}" data-act="weigh-scale" data-scale="${k}">${k === 'af' ? 'Anytime Fitness' : 'Home'}</button>`).join('')}</div>
+        <div class="card form"><div class="field"><label>Weight</label><input data-k="kg" type="number" inputmode="decimal" step="0.1" placeholder="0.0" value="${cur ? r1(cur) : ''}"><span class="unit">kg</span></div></div>
+        <div style="height:16px"></div><button class="btn" data-act="weigh-save">Save</button>
+        ${cur ? '<button class="btn danger" data-act="weigh-del">Remove</button>' : ''}`,
+      after: (sh) => { if (first) { first = false; const i = sh.querySelector('[data-k="kg"]'); setTimeout(() => i && i.focus(), 300); } }
+    };
+  });
+}
+
+function openWeighList() {
+  openSheet(() => {
+    const w = weights();
+    const days = Object.keys(w).sort().reverse().slice(0, 60);
+    const g = scaleGap(w);
+    return {
+      title: 'Weigh-ins',
+      body: `${g ? `<div class="per100 num">Home reads ${r1(Math.abs(g.gap))} kg ${g.gap >= 0 ? 'under' : 'over'} AF · ${g.n} day${g.n > 1 ? 's' : ''} on both</div>` : ''}
+        <div class="card list"><div class="row wrow whead"><div class="name">Day</div><span>AF</span><span>Home</span></div>
+        ${days.map((d) => `<button class="row wrow" data-act="weigh" data-date="${d}"><div class="name">${esc(dayName(d))}</div><span class="num">${w[d].af ? r1(w[d].af) : '–'}</span><span class="num">${w[d].home ? r1(w[d].home) : '–'}</span></button>`).join('')}
+        </div>`
+    };
+  }, { tall: true });
+}
+
 // ----- slot menu, past day, end of day, settings -----
 
 function openSlotMenu(slot) {
@@ -1167,6 +1262,25 @@ document.addEventListener('click', (e) => {
       break;
     }
 
+    case 'weigh': openWeigh(date); break;
+    case 'weigh-list': openWeighList(); break;
+    case 'weigh-scale': wState.scale = el.dataset.scale; redrawSheet(); break;
+    case 'weigh-save': {
+      const kg = num($('#sheet [data-k="kg"]').value);
+      if (kg < 20 || kg > 300) { toast('Check the weight'); break; }
+      commit({ type: 'settings.put', data: { [`w:${wState.date}:${wState.scale}`]: r1(kg) } });
+      popSheet();
+      toast(`${r1(kg)} kg saved`);
+      break;
+    }
+    case 'weigh-del': {
+      const key = `w:${wState.date}:${wState.scale}`;
+      const old = set()[key];
+      commit({ type: 'settings.put', data: { [key]: '' } });
+      popSheet();
+      toast('Removed', () => commit({ type: 'settings.put', data: { [key]: old } }));
+      break;
+    }
     case 'slot-menu': openSlotMenu(slot); break;
     case 'slot-clear': {
       const rows = dayItems(openDay()).filter((l) => l.slot === slot);
